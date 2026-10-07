@@ -24,13 +24,13 @@ val localProperties =
     }
 
 android {
-  namespace = "com.meta.wearable.dat.externalsampleapps.cameraaccess"
+  namespace = "br.ufg.akcit.smartglasses"
   compileSdk = 36
 
   buildFeatures { buildConfig = true }
 
   defaultConfig {
-    applicationId = "com.meta.wearable.dat.externalsampleapps.cameraaccess"
+    applicationId = "br.ufg.akcit.smartglasses"
     minSdk = 31
     targetSdk = 36
     versionCode = 1
@@ -42,15 +42,27 @@ android {
     // Without Developer Mode, these values need to be set with credentials from the app registered
     // in Wearables Developer Center
     manifestPlaceholders["mwdat_application_id"] =
-        localProperties.getProperty("mwdat_application_id", "")
+        localProperties.getProperty("mwdat_application_id")
+            ?: localProperties.getProperty("meta.application.id", "")
     manifestPlaceholders["mwdat_client_token"] =
-        localProperties.getProperty("mwdat_client_token", "")
+        localProperties.getProperty("mwdat_client_token")
+            ?: localProperties.getProperty("meta.client.token", "")
+  }
+
+  signingConfigs {
+    getByName("debug") {
+      storeFile = file("sample.keystore")
+      storePassword = "sample"
+      keyAlias = "sample"
+      keyPassword = "sample"
+    }
   }
 
   buildTypes {
     release {
       isMinifyEnabled = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      signingConfig = signingConfigs.getByName("debug")
     }
   }
   compileOptions {
