@@ -67,6 +67,7 @@ import br.ufg.akcit.smartglasses.server.IdentityStore
 import br.ufg.akcit.smartglasses.server.ServerConnectionManager
 import br.ufg.akcit.smartglasses.server.ServerSettingsStore
 import br.ufg.akcit.smartglasses.server.SessionApi
+import br.ufg.akcit.smartglasses.voice.VoiceAssistantManager
 import br.ufg.akcit.smartglasses.wearables.WearablesViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,6 +91,9 @@ fun CameraAccessScaffold(
   val serverConnectionManager = remember {
     ServerConnectionManager(sessionApi, identityStore, coroutineScope)
   }
+  val voiceAssistantManager = remember {
+    VoiceAssistantManager(context, coroutineScope)
+  }
   var showServerSettings by remember { mutableStateOf(false) }
 
   // Observe recent errors and show snackbar
@@ -108,6 +112,7 @@ fun CameraAccessScaffold(
             onRequestWearablesPermission = onRequestWearablesPermission,
             onRequestRecordAudioPermission = onRequestRecordAudioPermission,
             serverConnectionManager = serverConnectionManager,
+            voiceAssistantManager = voiceAssistantManager,
             onOpenServerSettings = { showServerSettings = true },
         )
       } else {

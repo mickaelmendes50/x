@@ -22,8 +22,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,10 +43,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.ufg.akcit.smartglasses.server.ServerConnectionState
+import br.ufg.akcit.smartglasses.voice.VoiceState
 
 @Composable
 fun AssistantOrb(
     connectionState: ServerConnectionState,
+    voiceState: VoiceState = VoiceState.IDLE,
+    voiceAmplitude: Float = 0f,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -52,22 +57,27 @@ fun AssistantOrb(
   val isConnecting = connectionState is ServerConnectionState.Connecting
   val isFailed = connectionState is ServerConnectionState.Failed
 
+  val isVoiceListeningCommand = voiceState == VoiceState.LISTENING_COMMAND
+  val isVoiceListeningWakeWord = voiceState == VoiceState.LISTENING_WAKE_WORD
+  val isVoiceProcessing = voiceState == VoiceState.PROCESSING
+  val isVoiceInitializing = voiceState == VoiceState.INITIALIZING
+
   val infiniteTransition = rememberInfiniteTransition(label = "orb_pulse")
   val pulseScale by infiniteTransition.animateFloat(
       initialValue = 1f,
-      targetValue = if (isConnected) 1.25f else 1f,
+      targetValue = if (isVoiceListeningCommand) 1.35f else if (isConnected) 1.22f else 1f,
       animationSpec = infiniteRepeatable(
-          animation = tween(1400, easing = FastOutSlowInEasing),
+          animation = tween(if (isVoiceListeningCommand) 800 else 1400, easing = FastOutSlowInEasing),
           repeatMode = RepeatMode.Reverse,
       ),
       label = "pulse_scale",
   )
 
   val pulseAlpha by infiniteTransition.animateFloat(
-      initialValue = 0.35f,
-      targetValue = if (isConnected) 0.05f else 0.35f,
+      initialValue = 0.4f,
+      targetValue = if (isConnected) 0.05f else 0.4f,
       animationSpec = infiniteRepeatable(
-          animation = tween(1400, easing = FastOutSlowInEasing),
+          animation = tween(if (isVoiceListeningCommand) 800 else 1400, easing = FastOutSlowInEasing),
           repeatMode = RepeatMode.Reverse,
       ),
       label = "pulse_alpha",
@@ -75,9 +85,11 @@ fun AssistantOrb(
 
   val orbColor by animateColorAsState(
       targetValue = when {
-        isConnected -> MaterialTheme.colorScheme.primary
-        isConnecting -> MaterialTheme.colorScheme.secondaryContainer
         isFailed -> MaterialTheme.colorScheme.errorContainer
+        isVoiceListeningCommand -> MaterialTheme.colorScheme.tertiary
+        isVoiceProcessing -> MaterialTheme.colorScheme.secondaryContainer
+        isConnected -> MaterialTheme.colorScheme.primary
+        isConnecting || isVoiceInitializing -> MaterialTheme.colorScheme.secondaryContainer
         else -> MaterialTheme.colorScheme.surfaceVariant
       },
       label = "orb_color",
@@ -85,9 +97,11 @@ fun AssistantOrb(
 
   val iconColor by animateColorAsState(
       targetValue = when {
-        isConnected -> MaterialTheme.colorScheme.onPrimary
-        isConnecting -> MaterialTheme.colorScheme.onSecondaryContainer
         isFailed -> MaterialTheme.colorScheme.onErrorContainer
+        isVoiceListeningCommand -> MaterialTheme.colorScheme.onTertiary
+        isVoiceProcessing -> MaterialTheme.colorScheme.onSecondaryContainer
+        isConnected -> MaterialTheme.colorScheme.onPrimary
+        isConnecting || isVoiceInitializing -> MaterialTheme.colorScheme.onSecondaryContainer
         else -> MaterialTheme.colorScheme.onSurfaceVariant
       },
       label = "icon_color",
@@ -100,27 +114,28 @@ fun AssistantOrb(
   ) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.size(240.dp),
+        modifier = Modifier.size(260.dp),
     ) {
-      // Pulsing outer halo when connected
-      if (isConnected) {
+      // Pulsing outer halos
+      if (isConnected && !isConnecting && !isVoiceProcessing) {
+        val dynamicScale = pulseScale + (voiceAmplitude * 0.4f)
         Box(
             modifier = Modifier
-                .size(220.dp)
-                .scale(pulseScale)
+                .size(240.dp)
+                .scale(dynamicScale)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = pulseAlpha))
+                .background(orbColor.copy(alpha = pulseAlpha))
         )
         Box(
             modifier = Modifier
-                .size(190.dp)
-                .scale(1f + ((pulseScale - 1f) * 0.5f))
+                .size(200.dp)
+                .scale(1f + (voiceAmplitude * 0.5f))
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
+                .background(orbColor.copy(alpha = 0.18f))
         )
       }
 
-      // Central Orb
+      // Central Orb Button
       Box(
           modifier = Modifier
               .size(150.dp)
@@ -130,11 +145,11 @@ fun AssistantOrb(
           contentAlignment = Alignment.Center,
       ) {
         when {
-          isConnecting -> {
+          isConnecting || isVoiceInitializing || isVoiceProcessing -> {
             CircularProgressIndicator(
                 color = iconColor,
-                strokeWidth = 3.dp,
-                modifier = Modifier.size(48.dp),
+                strokeWidth = 3.5.dp,
+                modifier = Modifier.size(52.dp),
             )
           }
           isFailed -> {
@@ -143,6 +158,22 @@ fun AssistantOrb(
                 contentDescription = "Tentar novamente",
                 tint = iconColor,
                 modifier = Modifier.size(56.dp),
+            )
+          }
+          isVoiceListeningCommand -> {
+            Icon(
+                imageVector = Icons.Default.Stop,
+                contentDescription = "Cancelar fala",
+                tint = iconColor,
+                modifier = Modifier.size(60.dp),
+            )
+          }
+          isVoiceListeningWakeWord -> {
+            Icon(
+                imageVector = Icons.Default.GraphicEq,
+                contentDescription = "Aguardando wake word",
+                tint = iconColor,
+                modifier = Modifier.size(58.dp),
             )
           }
           isConnected -> {
@@ -167,19 +198,28 @@ fun AssistantOrb(
 
     Spacer(modifier = Modifier.height(16.dp))
 
-    // Title and description under orb
-    val titleText = when (connectionState) {
-      is ServerConnectionState.Connected -> "Assistente Conectado"
-      is ServerConnectionState.Connecting -> "Conectando ao Orquestrador..."
-      is ServerConnectionState.Failed -> "Falha na Conexão com Servidor"
-      ServerConnectionState.Disconnected -> "Assistente Pronto"
+    // Title and description under orb (clean UI: no transcription shown on screen)
+    val titleText = when {
+      isVoiceProcessing -> "Processando Pergunta..."
+      isVoiceListeningCommand -> "Ouvindo sua Pergunta..."
+      isVoiceListeningWakeWord -> "Aguardando \"Olá Óculos\""
+      isVoiceInitializing -> "Iniciando Reconhecimento..."
+      isConnected -> "Assistente Conectado"
+      isConnecting -> "Conectando ao Orquestrador..."
+      isFailed -> "Falha na Conexão com Servidor"
+      else -> "Assistente Pronto"
     }
 
-    val subtitleText = when (connectionState) {
-      is ServerConnectionState.Connected -> "Sessão Ativa: ${connectionState.sessionId.take(8)}..."
-      is ServerConnectionState.Connecting -> "Autenticando e abrindo sessão gRPC"
-      is ServerConnectionState.Failed -> connectionState.message
-      ServerConnectionState.Disconnected -> "Toque no orbe para conectar ao orquestrador"
+    val subtitleText = when {
+      isVoiceProcessing -> "Analisando pergunta e gerando resposta"
+      isVoiceListeningCommand -> "Fale o que deseja"
+      isVoiceListeningWakeWord -> "Diga \"Olá Óculos\" ou toque no orbe para falar"
+      isVoiceInitializing -> "Carregando modelo de voz..."
+      isConnected && connectionState is ServerConnectionState.Connected ->
+        "Sessão Ativa: ${connectionState.sessionId.take(8)}..."
+      isConnecting -> "Autenticando e abrindo sessão gRPC"
+      isFailed && connectionState is ServerConnectionState.Failed -> connectionState.message
+      else -> "Toque no orbe para conectar ao orquestrador"
     }
 
     Text(
@@ -202,7 +242,7 @@ fun AssistantOrb(
           color = Color.White.copy(alpha = 0.8f),
           fontSize = 13.sp,
           textAlign = TextAlign.Center,
-          modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
       )
     }
   }

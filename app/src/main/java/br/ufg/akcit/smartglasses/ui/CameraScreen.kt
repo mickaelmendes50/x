@@ -57,6 +57,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +91,9 @@ import br.ufg.akcit.smartglasses.camera.CameraUiState
 import br.ufg.akcit.smartglasses.camera.CameraViewModel
 import br.ufg.akcit.smartglasses.server.ServerConnectionManager
 import br.ufg.akcit.smartglasses.server.ServerConnectionState
+import br.ufg.akcit.smartglasses.voice.VoiceAssistantManager
+import br.ufg.akcit.smartglasses.voice.VoiceAssistantUiState
+import br.ufg.akcit.smartglasses.voice.VoiceState
 import br.ufg.akcit.smartglasses.wearables.WearablesViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -109,6 +113,7 @@ fun CameraScreen(
     onRequestRecordAudioPermission: suspend () -> Boolean,
     modifier: Modifier = Modifier,
     serverConnectionManager: ServerConnectionManager? = null,
+    voiceAssistantManager: VoiceAssistantManager? = null,
     onOpenServerSettings: () -> Unit = {},
     cameraViewModel: CameraViewModel = viewModel(
         factory =
@@ -128,11 +133,33 @@ fun CameraScreen(
           ?: remember { MutableStateFlow(ServerConnectionState.Disconnected) })
       .collectAsStateWithLifecycle()
 
+  val voiceUiState by (voiceAssistantManager?.uiState
+          ?: remember { MutableStateFlow(VoiceAssistantUiState()) })
+      .collectAsStateWithLifecycle()
+
   LaunchedEffect(ui.hasSession) {
     if (ui.hasSession) {
       serverConnectionManager?.connect()
     } else {
       serverConnectionManager?.disconnect()
+      voiceAssistantManager?.stop()
+    }
+  }
+
+  LaunchedEffect(serverConnectionState, ui.hasSession) {
+    if (serverConnectionState is ServerConnectionState.Connected && ui.hasSession) {
+      val hasAudioPermission = onRequestRecordAudioPermission()
+      if (hasAudioPermission) {
+        voiceAssistantManager?.start()
+      }
+    } else if (serverConnectionState !is ServerConnectionState.Connected) {
+      voiceAssistantManager?.stop()
+    }
+  }
+
+  DisposableEffect(Unit) {
+    onDispose {
+      voiceAssistantManager?.stop()
     }
   }
 
@@ -144,7 +171,19 @@ fun CameraScreen(
         hasActiveDevice = wearablesUi.hasActiveDevice,
         isUpdateRequired = isUpdateRequired,
         serverConnectionState = serverConnectionState,
-        onConnectServer = { coroutineScope.launch { serverConnectionManager?.connect() } },
+        voiceState = voiceUiState.state,
+        voiceAmplitude = voiceUiState.amplitude,
+        onOrbClick = {
+          if (serverConnectionState is ServerConnectionState.Connected) {
+            if (voiceUiState.state == VoiceState.LISTENING_COMMAND) {
+              voiceAssistantManager?.cancelCommand()
+            } else {
+              voiceAssistantManager?.triggerPushToTalk()
+            }
+          } else {
+            coroutineScope.launch { serverConnectionManager?.connect() }
+          }
+        },
         onSurfaceChanged = cameraViewModel::setSurface,
     )
 
@@ -228,7 +267,9 @@ private fun PreviewBackground(
     hasActiveDevice: Boolean,
     isUpdateRequired: Boolean,
     serverConnectionState: ServerConnectionState,
-    onConnectServer: () -> Unit,
+    voiceState: VoiceState,
+    voiceAmplitude: Float,
+    onOrbClick: () -> Unit,
     onSurfaceChanged: (android.view.Surface?) -> Unit,
 ) {
   val liveDescription = stringResource(R.string.live_preview)
@@ -253,7 +294,9 @@ private fun PreviewBackground(
           hasActiveDevice = hasActiveDevice,
           isUpdateRequired = isUpdateRequired,
           serverConnectionState = serverConnectionState,
-          onConnectServer = onConnectServer,
+          voiceState = voiceState,
+          voiceAmplitude = voiceAmplitude,
+          onOrbClick = onOrbClick,
       )
     }
 
@@ -312,12 +355,16 @@ private fun StatusPlaceholder(
     hasActiveDevice: Boolean,
     isUpdateRequired: Boolean,
     serverConnectionState: ServerConnectionState,
-    onConnectServer: () -> Unit,
+    voiceState: VoiceState,
+    voiceAmplitude: Float,
+    onOrbClick: () -> Unit,
 ) {
   if (ui.hasSession) {
     AssistantOrb(
         connectionState = serverConnectionState,
-        onClick = onConnectServer,
+        voiceState = voiceState,
+        voiceAmplitude = voiceAmplitude,
+        onClick = onOrbClick,
     )
     return
   }

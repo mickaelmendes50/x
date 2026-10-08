@@ -132,6 +132,9 @@ dependencies {
   implementation(libs.grpc.kotlin.stub)
   compileOnly(libs.javax.annotation.api)
 
+  // Speech Recognition (Vosk)
+  implementation(libs.vosk.android)
+
   androidTestImplementation(libs.androidx.ui.test.junit4)
   androidTestImplementation(libs.androidx.test.uiautomator)
   androidTestImplementation(libs.androidx.test.rules)
