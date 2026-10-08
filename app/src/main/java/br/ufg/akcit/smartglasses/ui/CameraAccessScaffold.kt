@@ -66,7 +66,9 @@ import br.ufg.akcit.smartglasses.server.GrpcChannelProvider
 import br.ufg.akcit.smartglasses.server.IdentityStore
 import br.ufg.akcit.smartglasses.server.ServerConnectionManager
 import br.ufg.akcit.smartglasses.server.ServerSettingsStore
+import br.ufg.akcit.smartglasses.server.AgentApi
 import br.ufg.akcit.smartglasses.server.SessionApi
+import br.ufg.akcit.smartglasses.voice.TtsPlayer
 import br.ufg.akcit.smartglasses.voice.VoiceAssistantManager
 import br.ufg.akcit.smartglasses.wearables.WearablesViewModel
 
@@ -88,6 +90,8 @@ fun CameraAccessScaffold(
   val grpcChannelProvider = remember { GrpcChannelProvider(serverSettingsStore) }
   val identityStore = remember { IdentityStore(context) }
   val sessionApi = remember { SessionApi(grpcChannelProvider) }
+  val agentApi = remember { AgentApi(grpcChannelProvider) }
+  val ttsPlayer = remember { TtsPlayer(context) }
   val serverConnectionManager = remember {
     ServerConnectionManager(sessionApi, identityStore, coroutineScope)
   }
@@ -113,6 +117,8 @@ fun CameraAccessScaffold(
             onRequestRecordAudioPermission = onRequestRecordAudioPermission,
             serverConnectionManager = serverConnectionManager,
             voiceAssistantManager = voiceAssistantManager,
+            agentApi = agentApi,
+            ttsPlayer = ttsPlayer,
             onOpenServerSettings = { showServerSettings = true },
         )
       } else {

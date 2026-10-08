@@ -20,9 +20,14 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.os.Handler
+import android.os.HandlerThread
 import android.util.Log
+import android.view.PixelCopy
 import android.view.Surface
 import androidx.exifinterface.media.ExifInterface
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -509,6 +514,60 @@ class CameraViewModel(
             wearablesViewModel.setRecentError(error.getLocalizedDescription(getApplication()))
           } ?: _uiState.update { it.copy(isCapturingPhoto = false) }
     }
+  }
+
+  /**
+   * Captures the current live frame directly from the running HEVC stream surface via PixelCopy.
+   * Runs in <10ms without triggering the camera shutter sound, pausing the video feed, or causing
+   * shutter lag. Falls back to stream.capturePhoto() if the surface is not yet valid.
+   */
+  suspend fun captureCurrentStreamFrame(): Bitmap? {
+    val surface = decoderSurface
+    if (surface == null || !surface.isValid) {
+      Log.w(TAG, "decoderSurface is null or invalid; falling back to capturePhoto")
+      return capturePhotoFallback()
+    }
+    return withContext(Dispatchers.Main) {
+      suspendCancellableCoroutine { continuation ->
+        try {
+          // Standard Meta Ray-Ban glasses preview frame size
+          val bitmap = Bitmap.createBitmap(720, 1280, Bitmap.Config.ARGB_8888)
+          val thread = HandlerThread("PixelCopyThread").apply { start() }
+          val handler = Handler(thread.looper)
+
+          PixelCopy.request(surface, bitmap, { result ->
+            thread.quitSafely()
+            if (result == PixelCopy.SUCCESS) {
+              Log.d(TAG, "PixelCopy captured frame (${bitmap.width}x${bitmap.height})")
+              continuation.resume(bitmap)
+            } else {
+              Log.w(TAG, "PixelCopy returned error code: $result; trying capturePhoto fallback")
+              viewModelScope.launch {
+                continuation.resume(capturePhotoFallback())
+              }
+            }
+          }, handler)
+        } catch (e: Exception) {
+          Log.e(TAG, "Exception during PixelCopy capture", e)
+          viewModelScope.launch {
+            continuation.resume(capturePhotoFallback())
+          }
+        }
+      }
+    }
+  }
+
+  private suspend fun capturePhotoFallback(): Bitmap? {
+    val currentStream = stream ?: return null
+    var fallbackBitmap: Bitmap? = null
+    currentStream.capturePhoto()
+        .onSuccess { photoData ->
+          fallbackBitmap = withContext(Dispatchers.Default) { decodePhoto(photoData) }
+        }
+        .onFailure { error, _ ->
+          Log.w(TAG, "capturePhoto fallback failed: ${error.description}")
+        }
+    return fallbackBitmap
   }
 
   // MARK: - Recording

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,14 +61,15 @@ fun AssistantOrb(
   val isVoiceListeningCommand = voiceState == VoiceState.LISTENING_COMMAND
   val isVoiceListeningWakeWord = voiceState == VoiceState.LISTENING_WAKE_WORD
   val isVoiceProcessing = voiceState == VoiceState.PROCESSING
+  val isVoiceSpeaking = voiceState == VoiceState.SPEAKING
   val isVoiceInitializing = voiceState == VoiceState.INITIALIZING
 
   val infiniteTransition = rememberInfiniteTransition(label = "orb_pulse")
   val pulseScale by infiniteTransition.animateFloat(
       initialValue = 1f,
-      targetValue = if (isVoiceListeningCommand) 1.35f else if (isConnected) 1.22f else 1f,
+      targetValue = if (isVoiceListeningCommand || isVoiceSpeaking) 1.35f else if (isConnected) 1.22f else 1f,
       animationSpec = infiniteRepeatable(
-          animation = tween(if (isVoiceListeningCommand) 800 else 1400, easing = FastOutSlowInEasing),
+          animation = tween(if (isVoiceListeningCommand || isVoiceSpeaking) 800 else 1400, easing = FastOutSlowInEasing),
           repeatMode = RepeatMode.Reverse,
       ),
       label = "pulse_scale",
@@ -77,7 +79,7 @@ fun AssistantOrb(
       initialValue = 0.4f,
       targetValue = if (isConnected) 0.05f else 0.4f,
       animationSpec = infiniteRepeatable(
-          animation = tween(if (isVoiceListeningCommand) 800 else 1400, easing = FastOutSlowInEasing),
+          animation = tween(if (isVoiceListeningCommand || isVoiceSpeaking) 800 else 1400, easing = FastOutSlowInEasing),
           repeatMode = RepeatMode.Reverse,
       ),
       label = "pulse_alpha",
@@ -87,6 +89,7 @@ fun AssistantOrb(
       targetValue = when {
         isFailed -> MaterialTheme.colorScheme.errorContainer
         isVoiceListeningCommand -> MaterialTheme.colorScheme.tertiary
+        isVoiceSpeaking -> MaterialTheme.colorScheme.primary
         isVoiceProcessing -> MaterialTheme.colorScheme.secondaryContainer
         isConnected -> MaterialTheme.colorScheme.primary
         isConnecting || isVoiceInitializing -> MaterialTheme.colorScheme.secondaryContainer
@@ -168,6 +171,14 @@ fun AssistantOrb(
                 modifier = Modifier.size(60.dp),
             )
           }
+          isVoiceSpeaking -> {
+            Icon(
+                imageVector = Icons.Default.VolumeUp,
+                contentDescription = "Assistente falando",
+                tint = iconColor,
+                modifier = Modifier.size(60.dp),
+            )
+          }
           isVoiceListeningWakeWord -> {
             Icon(
                 imageVector = Icons.Default.GraphicEq,
@@ -200,6 +211,7 @@ fun AssistantOrb(
 
     // Title and description under orb (clean UI: no transcription shown on screen)
     val titleText = when {
+      isVoiceSpeaking -> "Assistente Respondendo..."
       isVoiceProcessing -> "Processando Pergunta..."
       isVoiceListeningCommand -> "Ouvindo sua Pergunta..."
       isVoiceListeningWakeWord -> "Aguardando \"Olá Óculos\""
@@ -211,7 +223,8 @@ fun AssistantOrb(
     }
 
     val subtitleText = when {
-      isVoiceProcessing -> "Analisando pergunta e gerando resposta"
+      isVoiceSpeaking -> "Tocando resposta nos alto-falantes"
+      isVoiceProcessing -> "Analisando pergunta e imagem da cena..."
       isVoiceListeningCommand -> "Fale o que deseja"
       isVoiceListeningWakeWord -> "Diga \"Olá Óculos\" ou toque no orbe para falar"
       isVoiceInitializing -> "Carregando modelo de voz..."

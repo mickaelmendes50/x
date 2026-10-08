@@ -31,6 +31,7 @@ enum class VoiceState {
   LISTENING_WAKE_WORD,
   LISTENING_COMMAND,
   PROCESSING,
+  SPEAKING,
   ERROR,
 }
 
@@ -44,7 +45,7 @@ data class VoiceAssistantUiState(
 class VoiceAssistantManager(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val soundFeedback: SoundFeedbackHelper = SoundFeedbackHelper(),
+    val soundFeedback: SoundFeedbackHelper = SoundFeedbackHelper(),
     private val modelManager: VoskModelManager = VoskModelManager(context),
     var onQuestionCaptured: ((wavBytes: ByteArray) -> Unit)? = null,
 ) {
@@ -113,6 +114,18 @@ class VoiceAssistantManager(
 
   fun cancelCommand() {
     requestCancel = true
+  }
+
+  fun setProcessing() {
+    _uiState.update {
+      it.copy(state = VoiceState.PROCESSING, amplitude = 0f)
+    }
+  }
+
+  fun setSpeaking() {
+    _uiState.update {
+      it.copy(state = VoiceState.SPEAKING, amplitude = 0f)
+    }
   }
 
   fun setProcessingFinished() {

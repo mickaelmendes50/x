@@ -86,15 +86,20 @@ import com.meta.wearable.dat.camera.types.StreamState
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import com.meta.wearable.dat.core.types.RegistrationState
+import android.util.Log
 import br.ufg.akcit.smartglasses.R
 import br.ufg.akcit.smartglasses.camera.CameraUiState
 import br.ufg.akcit.smartglasses.camera.CameraViewModel
+import br.ufg.akcit.smartglasses.server.AgentApi
+import br.ufg.akcit.smartglasses.server.PayloadBuilder
 import br.ufg.akcit.smartglasses.server.ServerConnectionManager
 import br.ufg.akcit.smartglasses.server.ServerConnectionState
+import br.ufg.akcit.smartglasses.voice.TtsPlayer
 import br.ufg.akcit.smartglasses.voice.VoiceAssistantManager
 import br.ufg.akcit.smartglasses.voice.VoiceAssistantUiState
 import br.ufg.akcit.smartglasses.voice.VoiceState
 import br.ufg.akcit.smartglasses.wearables.WearablesViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -114,6 +119,8 @@ fun CameraScreen(
     modifier: Modifier = Modifier,
     serverConnectionManager: ServerConnectionManager? = null,
     voiceAssistantManager: VoiceAssistantManager? = null,
+    agentApi: AgentApi? = null,
+    ttsPlayer: TtsPlayer? = null,
     onOpenServerSettings: () -> Unit = {},
     cameraViewModel: CameraViewModel = viewModel(
         factory =
@@ -143,6 +150,14 @@ fun CameraScreen(
     } else {
       serverConnectionManager?.disconnect()
       voiceAssistantManager?.stop()
+      ttsPlayer?.stop()
+    }
+  }
+
+  // Auto-start camera video stream so frames are continuously live
+  LaunchedEffect(ui.isSessionActive) {
+    if (ui.isSessionActive && !ui.isStreaming && !ui.isStartingStream) {
+      cameraViewModel.startStreaming()
     }
   }
 
@@ -157,9 +172,46 @@ fun CameraScreen(
     }
   }
 
+  // Handle captured question: grab stream frame and call Agent.Interact
+  LaunchedEffect(voiceAssistantManager, serverConnectionState, ui.hasSession) {
+    voiceAssistantManager?.onQuestionCaptured = { wavBytes ->
+      val sessionId = (serverConnectionState as? ServerConnectionState.Connected)?.sessionId
+      if (sessionId != null && agentApi != null) {
+        coroutineScope.launch {
+          try {
+            voiceAssistantManager.setProcessing()
+            val frame = cameraViewModel.captureCurrentStreamFrame()
+            val payloads = PayloadBuilder.buildQueryPayloads(wavBytes, 16000, frame)
+            Log.i("CameraScreen", "Sending Agent.Interact with ${payloads.size} payloads, frame=${frame != null}")
+            val result = agentApi.interact(sessionId, payloads)
+            Log.i("CameraScreen", "Agent replied: \"${result.response}\", audio=${result.audio.size} bytes")
+
+            if (result.audio.isNotEmpty()) {
+              voiceAssistantManager.setSpeaking()
+              val played = ttsPlayer?.play(result.audio, result.audioMimeType) {
+                voiceAssistantManager.setProcessingFinished()
+              }
+              if (played != true) {
+                voiceAssistantManager.setProcessingFinished()
+              }
+            } else {
+              delay(3000L)
+              voiceAssistantManager.setProcessingFinished()
+            }
+          } catch (e: Exception) {
+            Log.e("CameraScreen", "Error in Agent.Interact turn", e)
+            voiceAssistantManager.soundFeedback.playErrorTone()
+            voiceAssistantManager.setProcessingFinished()
+          }
+        }
+      }
+    }
+  }
+
   DisposableEffect(Unit) {
     onDispose {
       voiceAssistantManager?.stop()
+      ttsPlayer?.stop()
     }
   }
 
@@ -175,10 +227,16 @@ fun CameraScreen(
         voiceAmplitude = voiceUiState.amplitude,
         onOrbClick = {
           if (serverConnectionState is ServerConnectionState.Connected) {
-            if (voiceUiState.state == VoiceState.LISTENING_COMMAND) {
-              voiceAssistantManager?.cancelCommand()
-            } else {
-              voiceAssistantManager?.triggerPushToTalk()
+            when (voiceUiState.state) {
+              VoiceState.LISTENING_COMMAND -> voiceAssistantManager?.cancelCommand()
+              VoiceState.SPEAKING -> {
+                ttsPlayer?.stop()
+                voiceAssistantManager?.setProcessingFinished()
+              }
+              VoiceState.PROCESSING -> {
+                // Currently processing query with orchestrator
+              }
+              else -> voiceAssistantManager?.triggerPushToTalk()
             }
           } else {
             coroutineScope.launch { serverConnectionManager?.connect() }
@@ -288,7 +346,13 @@ private fun PreviewBackground(
           surface.onDestroyed { onSurfaceChanged(null) }
         }
       }
-    } else if (!ui.isBusy) {
+      // Scrim so live camera feed is visible in background, but dimmed enough for the Orb
+      Box(
+          modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f))
+      )
+    }
+
+    if (!ui.isBusy || ui.hasStream) {
       StatusPlaceholder(
           ui = ui,
           hasActiveDevice = hasActiveDevice,
