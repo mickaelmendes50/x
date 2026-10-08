@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
@@ -101,6 +102,7 @@ fun CameraScreen(
     onRequestWearablesPermission: suspend (Permission) -> PermissionStatus,
     onRequestRecordAudioPermission: suspend () -> Boolean,
     modifier: Modifier = Modifier,
+    onOpenServerSettings: () -> Unit = {},
     cameraViewModel: CameraViewModel = viewModel(
         factory =
             CameraViewModel.Factory(
@@ -143,6 +145,7 @@ fun CameraScreen(
           isDisconnectEnabled = wearablesUi.registrationState == RegistrationState.REGISTERED,
           showSettingsMenu = showSettingsMenu,
           onToggleSettings = { showSettingsMenu = !showSettingsMenu },
+          onOpenServerSettings = onOpenServerSettings,
           onDisconnect = {
             activity?.let { wearablesViewModel.startUnregistration(it) }
             showSettingsMenu = false
@@ -347,6 +350,7 @@ private fun TopBar(
     isDisconnectEnabled: Boolean,
     showSettingsMenu: Boolean,
     onToggleSettings: () -> Unit,
+    onOpenServerSettings: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
   Row(
@@ -374,23 +378,35 @@ private fun TopBar(
 
     Spacer(modifier = Modifier.weight(1f))
 
-    Box {
-      // Pinned to TopEnd so it stays put when the Disconnect popover below widens this Box.
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
       Icon(
-          imageVector = Icons.Filled.LinkOff,
-          contentDescription = stringResource(R.string.unregister_button_title),
+          imageVector = Icons.Default.Settings,
+          contentDescription = "Configuração do Servidor",
           tint = Color.White,
-          modifier =
-              Modifier.align(Alignment.TopEnd).size(28.dp).clickable(onClick = onToggleSettings),
+          modifier = Modifier.size(28.dp).clickable(onClick = onOpenServerSettings),
       )
-      if (showSettingsMenu) {
-        SwitchButton(
-            label = stringResource(R.string.unregister_button_title),
-            onClick = onDisconnect,
-            modifier = Modifier.align(Alignment.TopEnd).offset(y = 40.dp).width(150.dp),
-            isDestructive = true,
-            enabled = isDisconnectEnabled,
+
+      Box {
+        // Pinned to TopEnd so it stays put when the Disconnect popover below widens this Box.
+        Icon(
+            imageVector = Icons.Filled.LinkOff,
+            contentDescription = stringResource(R.string.unregister_button_title),
+            tint = Color.White,
+            modifier =
+                Modifier.align(Alignment.TopEnd).size(28.dp).clickable(onClick = onToggleSettings),
         )
+        if (showSettingsMenu) {
+          SwitchButton(
+              label = stringResource(R.string.unregister_button_title),
+              onClick = onDisconnect,
+              modifier = Modifier.align(Alignment.TopEnd).offset(y = 40.dp).width(150.dp),
+              isDestructive = true,
+              enabled = isDisconnectEnabled,
+          )
+        }
       }
     }
   }

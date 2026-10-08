@@ -16,15 +16,21 @@ import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -45,6 +52,7 @@ import br.ufg.akcit.smartglasses.wearables.WearablesViewModel
 fun HomeScreen(
     viewModel: WearablesViewModel,
     modifier: Modifier = Modifier,
+    onOpenServerSettings: () -> Unit = {},
 ) {
   val scrollState = rememberScrollState()
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -57,11 +65,31 @@ fun HomeScreen(
           modifier
               .fillMaxSize()
               .verticalScroll(scrollState)
-              .padding(all = 24.dp)
+              .padding(horizontal = 24.dp, vertical = 12.dp)
               .navigationBarsPadding(),
       horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(24.dp),
   ) {
+    // Top AppBar
+    Row(
+        modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(bottom = 16.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+          text = stringResource(R.string.app_name),
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onBackground,
+      )
+      IconButton(onClick = onOpenServerSettings) {
+        Icon(
+            imageVector = Icons.Default.Settings,
+            contentDescription = "Configuração do Servidor",
+            tint = MaterialTheme.colorScheme.onBackground,
+        )
+      }
+    }
+
     Spacer(modifier = Modifier.weight(1f))
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,

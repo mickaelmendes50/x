@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * All rights reserved.
+ *
+ * This source code is licensed under the license found in the
+ * LICENSE file in the root directory of this source tree.
+-->
+<!--
+  Release-variant default: no overrides, so the platform default applies (cleartext
+  traffic blocked). AndroidManifest.xml references this resource unconditionally, so it
+  must exist here even though it does nothing — the permissive override that lets Elo's
+  plaintext gRPC channel through lives in src/debug/res/xml/network_security_config.xml
+  and only merges into debug builds.
+-->
+<network-security-config />

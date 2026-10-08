@@ -47,10 +47,13 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -58,6 +61,7 @@ import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import br.ufg.akcit.smartglasses.BuildConfig
 import br.ufg.akcit.smartglasses.R
+import br.ufg.akcit.smartglasses.server.ServerSettingsStore
 import br.ufg.akcit.smartglasses.wearables.WearablesViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,9 +72,13 @@ fun CameraAccessScaffold(
     onRequestRecordAudioPermission: suspend () -> Boolean,
     modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val snackbarHostState = remember { SnackbarHostState() }
   val bottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+  val serverSettingsStore = remember { ServerSettingsStore(context) }
+  var showServerSettings by remember { mutableStateOf(false) }
 
   // Observe recent errors and show snackbar
   LaunchedEffect(uiState.recentError?.id) {
@@ -87,10 +95,19 @@ fun CameraAccessScaffold(
             wearablesViewModel = viewModel,
             onRequestWearablesPermission = onRequestWearablesPermission,
             onRequestRecordAudioPermission = onRequestRecordAudioPermission,
+            onOpenServerSettings = { showServerSettings = true },
         )
       } else {
         HomeScreen(
             viewModel = viewModel,
+            onOpenServerSettings = { showServerSettings = true },
+        )
+      }
+
+      if (showServerSettings) {
+        ServerSettingsDialog(
+            settingsStore = serverSettingsStore,
+            onDismissRequest = { showServerSettings = false },
         )
       }
 

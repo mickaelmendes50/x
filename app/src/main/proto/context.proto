@@ -1,0 +1,164 @@
+syntax = "proto3";
+
+package metaglass;
+
+option java_package = "com.metaglass.proto";
+option java_outer_classname = "ContextProto";
+option java_multiple_files = true;
+
+import "common.proto";
+
+// ══════════════════════════════════════════════════════════════
+//  CONTEXT — Datalake interface
+// ══════════════════════════════════════════════════════════════
+//  Allows middleware (or other clients) to query and inject
+//  context directly into the datalake.
+service Context {
+
+  // Semantic search on Qdrant — pre-loads relevant memories/documents
+  rpc SemanticSearch(SemanticSearchRequest) returns (SemanticSearchResponse);
+
+  // Persists a new context fragment (e.g. "user just entered
+  // the supermarket" detected via GPS on the middleware)
+  rpc PushContext(PushContextRequest) returns (PushContextResponse);
+
+  // Returns the immediate session context (stored in Postgres)
+  rpc GetSessionContext(GetSessionContextRequest) returns (GetSessionContextResponse);
+
+  // Always-on ambient capture. The client opens ONE stream and keeps it open for
+  // as long as capture is on — typically the whole session — closing it only
+  // when the wearer explicitly stops capturing, or the session ends.
+  //
+  // The server cuts the stream into WINDOWS. A window closes when its audio
+  // reaches COLLECTION_WINDOW_SECONDS or its frame count reaches
+  // COLLECTION_WINDOW_FRAMES, whichever comes first. Each closed window runs ONE
+  // TADPOLE panel over its best frames plus its complete audio, persists ONE
+  // memory row and streams back ONE response, while the stream stays open. A
+  // window with nothing to describe (every frame rejected, no audio, no text)
+  // persists nothing and sends nothing.
+  //
+  // Ending the stream describes the partial last window too, either way:
+  //   - half-close: its response is sent, then the call completes. There is
+  //     deliberately NO in-band terminator — the half-close IS the stop signal.
+  //     A "final chunk" flag would be a second way to say what the transport
+  //     already says, and the two could disagree.
+  //   - drop (cancel, deadline): nobody is left to receive its response, but
+  //     the memory is kept. Window boundaries are arbitrary cuts, so a partial
+  //     window is not a truncated one — and an always-on stream usually ends
+  //     this way, so discarding it would lose the tail of every capture.
+  //
+  // A failed window (VLM, embedder or store error) comes back as a response
+  // with STATUS_CODE_ERROR and the stream CONTINUES: one flaky call must not
+  // end an always-on capture. The stream ends with a final error response only
+  // when it cannot continue — the session is no longer active, or a chunk is
+  // malformed — and then the partial window is dropped. On any end the client
+  // may simply reopen the stream; nothing carries over between calls.
+  //
+  // ADDITIVE: unary PushContext is unchanged and coexists. It remains the right
+  // call for a single fragment with no stream and no frames to select — the GPS
+  // example above — where opening a stream would be pure ceremony.
+  rpc StreamContext(stream StreamContextRequest) returns (stream StreamContextResponse);
+}
+
+// ── SemanticSearch ─────────────────────────────────────────────────
+message SemanticSearchRequest {
+  string user_id = 1;
+
+  // Multimodal query — text uses "text/plain" with utf-8 bytes;
+  // audio/image queries use their own mime types.
+  MediaPayload query = 2;
+
+  int32 top_k = 3;                    // number of results to return
+  float score_threshold = 4;          // minimum similarity score (0.0 - 1.0)
+  repeated string collections = 5;    // target Qdrant collections: "documents", "history", ...
+  map<string, string> filters = 6;    // additional metadata filters
+}
+
+message SemanticSearchResponse {
+  Status status = 1;
+  repeated SemanticResult results = 2;
+}
+
+message SemanticResult {
+  string id = 1;
+  string collection = 2;
+  float score = 3;
+  MediaPayload payload = 4;           // indexed fragment (text/audio/image/video)
+  map<string, string> metadata = 5;   // source, date, type, etc.
+}
+
+// ── PushContext ─────────────────────────────────────────────────────
+//  Context entries are MediaPayloads — text uses "text/plain" with
+//  utf-8 bytes; audio/image/video use their own mime types.
+//  Use payload.metadata for both modality-specific attributes
+//  (sample_rate, width, ...) and free-form labels (context_hint, gps, ...).
+//
+//  A single request can carry multiple payloads (e.g. ambient STT
+//  text + N image frames). They are fused by a multimodal model into
+//  ONE textual caption, which is what gets persisted as the memory
+//  row (the raw input payloads themselves are not stored).
+message PushContextRequest {
+  string session_id = 1;
+  repeated MediaPayload payloads = 2;
+}
+
+message PushContextResponse {
+  Status status = 1;
+  string context_id = 2;              // id of the persisted caption row
+}
+
+// ── StreamContext ───────────────────────────────────────────────────
+//  One stream = one capture, open for as long as capture is on. Its windows
+//  live in the handler's local scope and die with the call, so no per-session
+//  frame registry is needed server-side.
+//
+//  Within a window the orchestrator buffers the chunks and selects the best
+//  frames (sharp, non-duplicate, informative) as they arrive; when the window
+//  closes it runs ONE TADPOLE panel over that window's final selection plus
+//  that window's complete audio, then starts the next window empty.
+//
+//  Windows are measured on the AUDIO clock: PCM bytes over the declared
+//  sample_rate/channels are exact media time, so a live stream and a fast
+//  replay of a recorded clip cut the same way. Frames carry no timestamp, so
+//  their timing stays unknown — they only bound a window by COUNT, which is
+//  what closes the windows of a stream that carries no audio at all.
+message StreamContextRequest {
+  // Required on the FIRST chunk; ignored afterwards. Later chunks may leave it
+  // empty; a chunk carrying a DIFFERENT non-empty session_id is rejected.
+  string session_id = 1;
+
+  // Frames (image/*), audio chunks and ambient text (text/plain).
+  //
+  // Audio MUST be streamed as raw 16-bit little-endian PCM with mime_type
+  // "audio/l16" and metadata {"sample_rate": "16000", "channels": "1"} — the
+  // sample_rate/channels convention MediaPayload already documents. The
+  // orchestrator concatenates each window's PCM and wraps it ONCE into a single
+  // audio/wav payload when the window closes. The declared sample_rate/channels
+  // are also what the window's audio clock divides by, so they must be true.
+  //
+  // Two reasons, both hard. First, complete WAV files carry a RIFF header each,
+  // so they cannot be byte-concatenated. Second, the stream has no bounded
+  // length, so audio has to travel in pieces: 16 kHz mono s16 fills gRPC's
+  // 4 MiB per-message default in ~131 s, before a single frame shares the
+  // message — and an always-on stream runs for hours.
+  repeated MediaPayload payloads = 2;
+}
+
+// One per closed window, sent as soon as that window's panel finishes.
+message StreamContextResponse {
+  Status status = 1;
+  string context_id = 2;              // id of this window's persisted memory row
+  int32 frames_received = 3;          // frames the client sent in this window
+  int32 frames_selected = 4;          // frames this window's TADPOLE panel saw
+}
+
+// ── GetSessionContext ──────────────────────────────────────────────
+message GetSessionContextRequest {
+  string session_id = 1;
+  int32 max_entries = 2;              // last N session contexts
+}
+
+message GetSessionContextResponse {
+  Status status = 1;
+  repeated MediaPayload entries = 2;
+}

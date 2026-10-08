@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * All rights reserved.
+ *
+ * This source code is licensed under the license found in the
+ * LICENSE file in the root directory of this source tree.
+-->
+<!--
+  Elo's gRPC channel to the Metaglass orchestrator is plaintext by design
+  (proto/README.md: "security comes from the network, not the application" — the
+  orchestrator runs on the same LAN as the phone, no TLS termination in front of it), and
+  its host/port are user-configurable at runtime (see elo/settings), so a fixed allowlist
+  of domains/IPs can't cover it — network-security-config has no CIDR-range support, only
+  exact hostname/IP matches, so "the whole LAN" isn't expressible here at all.
+  Debug builds (this file is only merged into debug, see app/build.gradle.kts) permit
+  cleartext app-wide instead; release builds keep the platform default (cleartext blocked)
+  since this file isn't part of that variant.
+-->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
