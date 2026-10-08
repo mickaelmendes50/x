@@ -174,15 +174,20 @@ fun CameraScreen(
 
   // Handle captured question: grab stream frame and call Agent.Interact
   LaunchedEffect(voiceAssistantManager, serverConnectionState, ui.hasSession) {
-    voiceAssistantManager?.onQuestionCaptured = { wavBytes ->
+    voiceAssistantManager?.onQuestionCaptured = { wavBytes, commandText ->
       val sessionId = (serverConnectionState as? ServerConnectionState.Connected)?.sessionId
       if (sessionId != null && agentApi != null) {
         coroutineScope.launch {
           try {
             voiceAssistantManager.setProcessing()
             val frame = cameraViewModel.captureCurrentStreamFrame()
-            val payloads = PayloadBuilder.buildQueryPayloads(wavBytes, 16000, frame)
-            Log.i("CameraScreen", "Sending Agent.Interact with ${payloads.size} payloads, frame=${frame != null}")
+            val payloads = PayloadBuilder.buildQueryPayloads(
+                wavBytes = wavBytes,
+                sampleRate = 16000,
+                photo = frame,
+                commandText = commandText,
+            )
+            Log.i("CameraScreen", "Sending Agent.Interact with ${payloads.size} payloads, commandText=\"$commandText\", frame=${frame != null}")
             val result = agentApi.interact(sessionId, payloads)
             Log.i("CameraScreen", "Agent replied: \"${result.response}\", audio=${result.audio.size} bytes")
 

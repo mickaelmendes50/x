@@ -47,7 +47,7 @@ class VoiceAssistantManager(
     private val scope: CoroutineScope,
     val soundFeedback: SoundFeedbackHelper = SoundFeedbackHelper(),
     private val modelManager: VoskModelManager = VoskModelManager(context),
-    var onQuestionCaptured: ((wavBytes: ByteArray) -> Unit)? = null,
+    var onQuestionCaptured: ((wavBytes: ByteArray, commandText: String) -> Unit)? = null,
 ) {
   companion object {
     private const val TAG = "VoiceAssistantMgr"
@@ -196,6 +196,7 @@ class VoiceAssistantManager(
     var commandStartTime = 0L
     var hasSpoken = false
     var lastSpeechTimestamp = 0L
+    var lastPartialText = ""
 
     while (scope.isActive && _uiState.value.isListening) {
       if (requestCancel) {
@@ -203,6 +204,7 @@ class VoiceAssistantManager(
         inCommandMode = false
         hasSpoken = false
         lastSpeechTimestamp = 0L
+        lastPartialText = ""
         wavWriter.reset()
         currentRecognizer.close()
         currentRecognizer = Recognizer(model, SAMPLE_RATE, WAKE_WORD_GRAMMAR)
@@ -216,6 +218,7 @@ class VoiceAssistantManager(
         inCommandMode = true
         hasSpoken = false
         lastSpeechTimestamp = 0L
+        lastPartialText = ""
         commandStartTime = System.currentTimeMillis()
         wavWriter.reset()
         currentRecognizer.close()
@@ -241,8 +244,8 @@ class VoiceAssistantManager(
       val amplitude = calculateRmsAmplitude(audioBuffer, read)
       _uiState.update { it.copy(amplitude = amplitude) }
 
-      if (_uiState.value.state == VoiceState.PROCESSING) {
-        // Pausa processamento de novos comandos enquanto o anterior é tratado
+      if (_uiState.value.state == VoiceState.PROCESSING || _uiState.value.state == VoiceState.SPEAKING) {
+        // Pausa processamento de novos comandos enquanto o anterior é tratado ou tocado
         delay(50L)
         continue
       }
@@ -264,6 +267,7 @@ class VoiceAssistantManager(
           inCommandMode = true
           hasSpoken = false
           lastSpeechTimestamp = 0L
+          lastPartialText = ""
           commandStartTime = System.currentTimeMillis()
           wavWriter.reset()
           currentRecognizer.close()
@@ -279,6 +283,10 @@ class VoiceAssistantManager(
         val isVoiceDetected = amplitude >= SILENCE_THRESHOLD_AMPLITUDE
 
         currentRecognizer.acceptWaveForm(audioBuffer, read)
+        val partial = extractPartialFromJson(currentRecognizer.partialResult).trim()
+        if (partial.isNotBlank()) {
+          lastPartialText = partial
+        }
 
         if (isVoiceDetected) {
           hasSpoken = true
@@ -293,10 +301,15 @@ class VoiceAssistantManager(
           Log.i(TAG, "Fim da fala detectado (silêncio=${silenceDuration}ms, maxTimeout=$maxDurationReached)")
           soundFeedback.playConfirmTone()
 
+          val resultText = extractTextFromJson(currentRecognizer.result).trim()
+          val finalCommandText = if (resultText.isNotBlank()) resultText else lastPartialText
+          Log.i(TAG, "Vosk comando reconhecido: '$finalCommandText'")
+
           val wavBytes = wavWriter.toWavBytes()
           wavWriter.reset()
           inCommandMode = false
           hasSpoken = false
+          lastPartialText = ""
 
           currentRecognizer.close()
           currentRecognizer = Recognizer(model, SAMPLE_RATE, WAKE_WORD_GRAMMAR)
@@ -305,7 +318,7 @@ class VoiceAssistantManager(
 
           val callback = onQuestionCaptured
           if (callback != null) {
-            callback(wavBytes)
+            callback(wavBytes, finalCommandText)
           } else {
             scope.launch {
               delay(2000L)

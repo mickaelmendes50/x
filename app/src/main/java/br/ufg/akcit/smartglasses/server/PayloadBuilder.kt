@@ -15,10 +15,21 @@ object PayloadBuilder {
       wavBytes: ByteArray,
       sampleRate: Int = 16000,
       photo: Bitmap? = null,
+      commandText: String? = null,
   ): List<MediaPayload> {
-    val payloads = mutableListOf(audioPayload(wavBytes, sampleRate))
+    val payloads = mutableListOf<MediaPayload>()
+    if (!commandText.isNullOrBlank()) {
+      payloads += textPayload(commandText.trim())
+    }
+    payloads += audioPayload(wavBytes, sampleRate)
     photo?.let { payloads += imagePayload(it) }
     return payloads
+  }
+
+  private fun textPayload(text: String): MediaPayload = mediaPayload {
+    data = ByteString.copyFromUtf8(text)
+    mimeType = "text/plain"
+    metadata[CONTEXT_HINT_KEY] = CONTEXT_HINT_VALUE
   }
 
   private fun audioPayload(wavBytes: ByteArray, sampleRate: Int): MediaPayload = mediaPayload {
