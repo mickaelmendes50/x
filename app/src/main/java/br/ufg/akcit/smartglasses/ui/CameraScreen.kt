@@ -57,9 +57,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,7 +88,11 @@ import com.meta.wearable.dat.core.types.RegistrationState
 import br.ufg.akcit.smartglasses.R
 import br.ufg.akcit.smartglasses.camera.CameraUiState
 import br.ufg.akcit.smartglasses.camera.CameraViewModel
+import br.ufg.akcit.smartglasses.server.ServerConnectionManager
+import br.ufg.akcit.smartglasses.server.ServerConnectionState
 import br.ufg.akcit.smartglasses.wearables.WearablesViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 // Scrims behind the top/bottom bars so the white controls stay legible over the live feed. Hoisted
 // so they're allocated once instead of on every bar recomposition (the recording timer ticks).
@@ -102,6 +108,7 @@ fun CameraScreen(
     onRequestWearablesPermission: suspend (Permission) -> PermissionStatus,
     onRequestRecordAudioPermission: suspend () -> Boolean,
     modifier: Modifier = Modifier,
+    serverConnectionManager: ServerConnectionManager? = null,
     onOpenServerSettings: () -> Unit = {},
     cameraViewModel: CameraViewModel = viewModel(
         factory =
@@ -114,7 +121,20 @@ fun CameraScreen(
   val ui by cameraViewModel.uiState.collectAsStateWithLifecycle()
   val wearablesUi by wearablesViewModel.uiState.collectAsStateWithLifecycle()
   val activity = LocalActivity.current
+  val coroutineScope = rememberCoroutineScope()
   var showSettingsMenu by remember { mutableStateOf(false) }
+
+  val serverConnectionState by (serverConnectionManager?.state
+          ?: remember { MutableStateFlow(ServerConnectionState.Disconnected) })
+      .collectAsStateWithLifecycle()
+
+  LaunchedEffect(ui.hasSession) {
+    if (ui.hasSession) {
+      serverConnectionManager?.connect()
+    } else {
+      serverConnectionManager?.disconnect()
+    }
+  }
 
   val isUpdateRequired = wearablesUi.isFirmwareUpdateRequired
 
@@ -123,6 +143,8 @@ fun CameraScreen(
         ui = ui,
         hasActiveDevice = wearablesUi.hasActiveDevice,
         isUpdateRequired = isUpdateRequired,
+        serverConnectionState = serverConnectionState,
+        onConnectServer = { coroutineScope.launch { serverConnectionManager?.connect() } },
         onSurfaceChanged = cameraViewModel::setSurface,
     )
 
@@ -142,6 +164,7 @@ fun CameraScreen(
     Column(modifier = Modifier.fillMaxSize()) {
       TopBar(
           ui = ui,
+          serverConnectionState = serverConnectionState,
           isDisconnectEnabled = wearablesUi.registrationState == RegistrationState.REGISTERED,
           showSettingsMenu = showSettingsMenu,
           onToggleSettings = { showSettingsMenu = !showSettingsMenu },
@@ -162,9 +185,6 @@ fun CameraScreen(
           onEndSession = cameraViewModel::endSession,
           onStartPreview = cameraViewModel::startStreaming,
           onStopPreview = cameraViewModel::stopStreaming,
-          onCapturePhoto = cameraViewModel::capturePhoto,
-          onToggleRecording = { cameraViewModel.toggleRecording(onRequestRecordAudioPermission) },
-          onToggleMic = cameraViewModel::toggleMic,
           onUpdateFirmware = { activity?.let { wearablesViewModel.openFirmwareUpdate(it) } },
       )
     }
@@ -207,6 +227,8 @@ private fun PreviewBackground(
     ui: CameraUiState,
     hasActiveDevice: Boolean,
     isUpdateRequired: Boolean,
+    serverConnectionState: ServerConnectionState,
+    onConnectServer: () -> Unit,
     onSurfaceChanged: (android.view.Surface?) -> Unit,
 ) {
   val liveDescription = stringResource(R.string.live_preview)
@@ -230,6 +252,8 @@ private fun PreviewBackground(
           ui = ui,
           hasActiveDevice = hasActiveDevice,
           isUpdateRequired = isUpdateRequired,
+          serverConnectionState = serverConnectionState,
+          onConnectServer = onConnectServer,
       )
     }
 
@@ -287,7 +311,17 @@ private fun StatusPlaceholder(
     ui: CameraUiState,
     hasActiveDevice: Boolean,
     isUpdateRequired: Boolean,
+    serverConnectionState: ServerConnectionState,
+    onConnectServer: () -> Unit,
 ) {
+  if (ui.hasSession) {
+    AssistantOrb(
+        connectionState = serverConnectionState,
+        onClick = onConnectServer,
+    )
+    return
+  }
+
   val title: String
   val subtitle: String?
   val showWaitingRow: Boolean
@@ -302,14 +336,9 @@ private fun StatusPlaceholder(
       subtitle = stringResource(R.string.update_required_subtitle)
       showWaitingRow = false
     }
-    !ui.hasSession -> {
+    else -> {
       title = stringResource(R.string.placeholder_ready_title)
       subtitle = stringResource(R.string.placeholder_ready_subtitle)
-      showWaitingRow = false
-    }
-    else -> {
-      title = stringResource(R.string.placeholder_session_started_title)
-      subtitle = stringResource(R.string.placeholder_session_started_subtitle)
       showWaitingRow = false
     }
   }
@@ -347,6 +376,7 @@ private fun StatusPlaceholder(
 @Composable
 private fun TopBar(
     ui: CameraUiState,
+    serverConnectionState: ServerConnectionState,
     isDisconnectEnabled: Boolean,
     showSettingsMenu: Boolean,
     onToggleSettings: () -> Unit,
@@ -373,6 +403,18 @@ private fun TopBar(
           value = ui.streamStateText,
           active = ui.isStreaming,
           present = ui.hasStream,
+      )
+      val (serverLabel, serverActive, serverPresent) = when (serverConnectionState) {
+        is ServerConnectionState.Connected -> Triple("Conectado", true, true)
+        is ServerConnectionState.Connecting -> Triple("Conectando...", false, true)
+        is ServerConnectionState.Failed -> Triple("Erro", false, false)
+        ServerConnectionState.Disconnected -> Triple("Desconectado", false, false)
+      }
+      StatusChip(
+          label = "Servidor",
+          value = serverLabel,
+          active = serverActive,
+          present = serverPresent,
       )
     }
 
@@ -441,9 +483,6 @@ private fun BottomBar(
     onEndSession: () -> Unit,
     onStartPreview: () -> Unit,
     onStopPreview: () -> Unit,
-    onCapturePhoto: () -> Unit,
-    onToggleRecording: () -> Unit,
-    onToggleMic: () -> Unit,
     onUpdateFirmware: () -> Unit,
 ) {
   Column(
@@ -465,9 +504,6 @@ private fun BottomBar(
           ui = ui,
           onStartPreview = onStartPreview,
           onStopPreview = onStopPreview,
-          onCapturePhoto = onCapturePhoto,
-          onToggleRecording = onToggleRecording,
-          onToggleMic = onToggleMic,
       )
       AnchoredPrimaryButton(
           ui = ui,
@@ -484,29 +520,19 @@ private fun CaptureRow(
     ui: CameraUiState,
     onStartPreview: () -> Unit,
     onStopPreview: () -> Unit,
-    onCapturePhoto: () -> Unit,
-    onToggleRecording: () -> Unit,
-    onToggleMic: () -> Unit,
 ) {
-  // previewActive mirrors iOS `previewIsActive`: live, recording, or tearing down. PAUSED is
-  // excluded, so while paused the pill reverts to the (inert) start affordance instead of a live
-  // stop button — the paused stream can't be torn down from here.
   val previewActive = ui.isStreaming || ui.isRecording || ui.streamState == StreamState.STOPPING
-  val previewDisabled =
-      if (previewActive) ui.isRecording || ui.isBusy else !ui.isSessionActive || ui.isBusy
-  val captureEnabled = ui.isStreaming
-  val micEnabled = ui.isStreaming && !ui.isRecording
-  val recordEnabled = ui.isStreaming || ui.isRecording
+  val previewDisabled = if (previewActive) ui.isBusy else !ui.isSessionActive || ui.isBusy
 
   Row(
       modifier = Modifier.fillMaxWidth().alpha(if (ui.hasSession) 1f else 0f),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      horizontalArrangement = Arrangement.Center,
       verticalAlignment = Alignment.CenterVertically,
   ) {
-    // Preview pill (gateway).
+    // Preview toggle button
     CapturePill(
         modifier =
-            Modifier.weight(1f)
+            Modifier.fillMaxWidth(0.6f)
                 .testTag(if (previewActive) "stop_preview_button" else "start_preview_button"),
         icon = if (previewActive) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
         label = stringResource(R.string.preview_label),
@@ -515,36 +541,6 @@ private fun CaptureRow(
             else stringResource(R.string.start_preview),
         enabled = !previewDisabled,
         onClick = { if (previewActive) onStopPreview() else onStartPreview() },
-    )
-
-    // Photo capture.
-    CircleIconButton(
-        modifier = Modifier.testTag("capture_button"),
-        icon = Icons.Filled.PhotoCamera,
-        contentDescription = stringResource(R.string.capture_photo),
-        enabled = captureEnabled,
-        onClick = onCapturePhoto,
-    )
-
-    // Record / stop, morphing into a live timer.
-    RecordPill(
-        modifier = Modifier.weight(1f).testTag("record_button"),
-        isRecording = ui.isRecording,
-        elapsedSeconds = ui.recordingElapsedSeconds,
-        enabled = recordEnabled,
-        onClick = onToggleRecording,
-    )
-
-    // Sound-in-video toggle.
-    CircleIconButton(
-        modifier = Modifier.testTag("mic_toggle"),
-        icon = if (ui.includeAudioInStream) Icons.Filled.Mic else Icons.Filled.MicOff,
-        contentDescription =
-            if (ui.includeAudioInStream) stringResource(R.string.mic_on)
-            else stringResource(R.string.mic_off),
-        enabled = micEnabled,
-        tint = if (ui.includeAudioInStream) Color.White else Color.White.copy(alpha = 0.45f),
-        onClick = onToggleMic,
     )
   }
 }

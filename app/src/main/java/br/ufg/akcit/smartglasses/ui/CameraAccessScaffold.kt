@@ -49,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,7 +62,11 @@ import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import br.ufg.akcit.smartglasses.BuildConfig
 import br.ufg.akcit.smartglasses.R
+import br.ufg.akcit.smartglasses.server.GrpcChannelProvider
+import br.ufg.akcit.smartglasses.server.IdentityStore
+import br.ufg.akcit.smartglasses.server.ServerConnectionManager
 import br.ufg.akcit.smartglasses.server.ServerSettingsStore
+import br.ufg.akcit.smartglasses.server.SessionApi
 import br.ufg.akcit.smartglasses.wearables.WearablesViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -73,11 +78,18 @@ fun CameraAccessScaffold(
     modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val coroutineScope = rememberCoroutineScope()
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val snackbarHostState = remember { SnackbarHostState() }
   val bottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
   val serverSettingsStore = remember { ServerSettingsStore(context) }
+  val grpcChannelProvider = remember { GrpcChannelProvider(serverSettingsStore) }
+  val identityStore = remember { IdentityStore(context) }
+  val sessionApi = remember { SessionApi(grpcChannelProvider) }
+  val serverConnectionManager = remember {
+    ServerConnectionManager(sessionApi, identityStore, coroutineScope)
+  }
   var showServerSettings by remember { mutableStateOf(false) }
 
   // Observe recent errors and show snackbar
@@ -95,6 +107,7 @@ fun CameraAccessScaffold(
             wearablesViewModel = viewModel,
             onRequestWearablesPermission = onRequestWearablesPermission,
             onRequestRecordAudioPermission = onRequestRecordAudioPermission,
+            serverConnectionManager = serverConnectionManager,
             onOpenServerSettings = { showServerSettings = true },
         )
       } else {
