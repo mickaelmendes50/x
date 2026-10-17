@@ -213,9 +213,9 @@ fun CameraScreen(
                 wavBytes = wavBytes,
                 sampleRate = 16000,
                 photo = frame,
-                commandText = commandText,
+                commandText = null,
             )
-            Log.i("CameraScreen", "Sending Agent.Interact with ${payloads.size} payloads, commandText=\"$commandText\", frame=${frame != null}")
+            Log.i("CameraScreen", "Sending Agent.Interact with ${payloads.size} payloads (audio=wav, frame=${frame != null})")
             val result = agentApi.interact(sessionId, payloads)
             Log.i("CameraScreen", "Agent replied: \"${result.response}\", audio=${result.audio.size} bytes")
 
