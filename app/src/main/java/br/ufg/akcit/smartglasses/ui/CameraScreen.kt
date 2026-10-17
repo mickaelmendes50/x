@@ -91,6 +91,7 @@ import br.ufg.akcit.smartglasses.R
 import br.ufg.akcit.smartglasses.camera.CameraUiState
 import br.ufg.akcit.smartglasses.camera.CameraViewModel
 import br.ufg.akcit.smartglasses.server.AgentApi
+import br.ufg.akcit.smartglasses.server.ContextStreamManager
 import br.ufg.akcit.smartglasses.server.PayloadBuilder
 import br.ufg.akcit.smartglasses.server.ServerConnectionManager
 import br.ufg.akcit.smartglasses.server.ServerConnectionState
@@ -120,6 +121,7 @@ fun CameraScreen(
     serverConnectionManager: ServerConnectionManager? = null,
     voiceAssistantManager: VoiceAssistantManager? = null,
     agentApi: AgentApi? = null,
+    contextStreamManager: ContextStreamManager? = null,
     ttsPlayer: TtsPlayer? = null,
     onOpenServerSettings: () -> Unit = {},
     cameraViewModel: CameraViewModel = viewModel(
@@ -144,11 +146,16 @@ fun CameraScreen(
           ?: remember { MutableStateFlow(VoiceAssistantUiState()) })
       .collectAsStateWithLifecycle()
 
+  val isContextStreaming by (contextStreamManager?.isStreaming
+          ?: remember { MutableStateFlow(false) })
+      .collectAsStateWithLifecycle()
+
   LaunchedEffect(ui.hasSession) {
     if (ui.hasSession) {
       serverConnectionManager?.connect()
     } else {
       serverConnectionManager?.disconnect()
+      contextStreamManager?.stop()
       voiceAssistantManager?.stop()
       ttsPlayer?.stop()
     }
@@ -169,6 +176,27 @@ fun CameraScreen(
       }
     } else if (serverConnectionState !is ServerConnectionState.Connected) {
       voiceAssistantManager?.stop()
+    }
+  }
+
+  // Feed ambient audio PCM chunks into ContextStreamManager
+  LaunchedEffect(voiceAssistantManager, contextStreamManager) {
+    voiceAssistantManager?.onAudioPcmChunk = { pcmChunk ->
+      contextStreamManager?.feedAudioPcm(pcmChunk)
+    }
+  }
+
+  // Continuous ambient context streaming (Context.StreamContext)
+  LaunchedEffect(serverConnectionState, ui.isStreaming) {
+    val sessionId = (serverConnectionState as? ServerConnectionState.Connected)?.sessionId
+    if (sessionId != null && ui.isStreaming) {
+      Log.i("CameraScreen", "Starting ambient context streaming for session $sessionId")
+      contextStreamManager?.start(sessionId) {
+        cameraViewModel.captureCurrentStreamFrame()
+      }
+    } else {
+      Log.i("CameraScreen", "Stopping ambient context streaming (sessionId=$sessionId, isStreaming=${ui.isStreaming})")
+      contextStreamManager?.stop()
     }
   }
 
@@ -215,6 +243,7 @@ fun CameraScreen(
 
   DisposableEffect(Unit) {
     onDispose {
+      contextStreamManager?.stop()
       voiceAssistantManager?.stop()
       ttsPlayer?.stop()
     }
@@ -267,6 +296,7 @@ fun CameraScreen(
       TopBar(
           ui = ui,
           serverConnectionState = serverConnectionState,
+          isContextStreaming = isContextStreaming,
           isDisconnectEnabled = wearablesUi.registrationState == RegistrationState.REGISTERED,
           showSettingsMenu = showSettingsMenu,
           onToggleSettings = { showSettingsMenu = !showSettingsMenu },
@@ -493,6 +523,7 @@ private fun StatusPlaceholder(
 private fun TopBar(
     ui: CameraUiState,
     serverConnectionState: ServerConnectionState,
+    isContextStreaming: Boolean,
     isDisconnectEnabled: Boolean,
     showSettingsMenu: Boolean,
     onToggleSettings: () -> Unit,
@@ -531,6 +562,12 @@ private fun TopBar(
           value = serverLabel,
           active = serverActive,
           present = serverPresent,
+      )
+      StatusChip(
+          label = "Memória",
+          value = if (isContextStreaming) "capturando" else "inativo",
+          active = isContextStreaming,
+          present = isContextStreaming,
       )
     }
 

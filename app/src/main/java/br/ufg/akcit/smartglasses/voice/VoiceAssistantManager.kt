@@ -48,6 +48,7 @@ class VoiceAssistantManager(
     val soundFeedback: SoundFeedbackHelper = SoundFeedbackHelper(),
     private val modelManager: VoskModelManager = VoskModelManager(context),
     var onQuestionCaptured: ((wavBytes: ByteArray, commandText: String) -> Unit)? = null,
+    var onAudioPcmChunk: ((ByteArray) -> Unit)? = null,
 ) {
   companion object {
     private const val TAG = "VoiceAssistantMgr"
@@ -243,6 +244,10 @@ class VoiceAssistantManager(
 
       val amplitude = calculateRmsAmplitude(audioBuffer, read)
       _uiState.update { it.copy(amplitude = amplitude) }
+
+      if (_uiState.value.state != VoiceState.SPEAKING) {
+        onAudioPcmChunk?.invoke(audioBuffer.copyOf(read))
+      }
 
       if (_uiState.value.state == VoiceState.PROCESSING || _uiState.value.state == VoiceState.SPEAKING) {
         // Pausa processamento de novos comandos enquanto o anterior é tratado ou tocado
