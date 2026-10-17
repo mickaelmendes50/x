@@ -222,14 +222,14 @@ fun CameraScreen(
             if (result.audio.isNotEmpty()) {
               voiceAssistantManager.setSpeaking()
               val played = ttsPlayer?.play(result.audio, result.audioMimeType) {
-                voiceAssistantManager.setProcessingFinished()
+                voiceAssistantManager.startFollowUpListening()
               }
               if (played != true) {
-                voiceAssistantManager.setProcessingFinished()
+                voiceAssistantManager.startFollowUpListening()
               }
             } else {
               delay(3000L)
-              voiceAssistantManager.setProcessingFinished()
+              voiceAssistantManager.startFollowUpListening()
             }
           } catch (e: Exception) {
             Log.e("CameraScreen", "Error in Agent.Interact turn", e)

@@ -55,7 +55,9 @@ class VoiceAssistantManager(
     private const val SAMPLE_RATE = 16000f
     private const val SILENCE_THRESHOLD_AMPLITUDE = 0.035f
     private const val SILENCE_DURATION_MS = 1400L
+    private const val NO_SPEECH_TIMEOUT_MS = 5000L
     private const val MAX_SPEECH_TIMEOUT_MS = 10000L
+    private const val BEEP_GRACE_PERIOD_MS = 350L
     private const val WAKE_WORD_GRAMMAR =
         "[\"olá óculos\", \"ola oculos\", \"óculos\", \"oculos\", \"hey assistente\", \"ei assistente\", \"[unk]\"]"
   }
@@ -69,6 +71,7 @@ class VoiceAssistantManager(
 
   @Volatile private var requestPushToTalk = false
   @Volatile private var requestCancel = false
+  @Volatile private var requestFollowUp = false
 
   fun start() {
     if (listeningJob?.isActive == true) return
@@ -133,6 +136,13 @@ class VoiceAssistantManager(
     _uiState.update {
       it.copy(state = VoiceState.LISTENING_WAKE_WORD, amplitude = 0f)
     }
+  }
+
+  fun startFollowUpListening() {
+    _uiState.update {
+      it.copy(state = VoiceState.LISTENING_COMMAND, amplitude = 0f)
+    }
+    requestFollowUp = true
   }
 
   @SuppressLint("MissingPermission")
@@ -202,6 +212,7 @@ class VoiceAssistantManager(
     while (scope.isActive && _uiState.value.isListening) {
       if (requestCancel) {
         requestCancel = false
+        requestFollowUp = false
         inCommandMode = false
         hasSpoken = false
         lastSpeechTimestamp = 0L
@@ -214,8 +225,23 @@ class VoiceAssistantManager(
         continue
       }
 
-      if (requestPushToTalk && !inCommandMode) {
+      if (requestPushToTalk) {
         requestPushToTalk = false
+        requestFollowUp = false
+        inCommandMode = true
+        hasSpoken = false
+        lastSpeechTimestamp = 0L
+        lastPartialText = ""
+        commandStartTime = System.currentTimeMillis()
+        wavWriter.reset()
+        currentRecognizer.close()
+        currentRecognizer = Recognizer(model, SAMPLE_RATE)
+        soundFeedback.playWakeBeep()
+        _uiState.update { it.copy(state = VoiceState.LISTENING_COMMAND, amplitude = 0f) }
+      }
+
+      if (requestFollowUp) {
+        requestFollowUp = false
         inCommandMode = true
         hasSpoken = false
         lastSpeechTimestamp = 0L
@@ -285,7 +311,8 @@ class VoiceAssistantManager(
         wavWriter.appendBytes(audioBuffer, 0, read)
 
         val now = System.currentTimeMillis()
-        val isVoiceDetected = amplitude >= SILENCE_THRESHOLD_AMPLITUDE
+        val isGracePeriod = (now - commandStartTime) < BEEP_GRACE_PERIOD_MS
+        val isVoiceDetected = !isGracePeriod && (amplitude >= SILENCE_THRESHOLD_AMPLITUDE)
 
         currentRecognizer.acceptWaveForm(audioBuffer, read)
         val partial = extractPartialFromJson(currentRecognizer.partialResult).trim()
@@ -301,6 +328,22 @@ class VoiceAssistantManager(
         val silenceDuration = if (hasSpoken) now - lastSpeechTimestamp else 0L
         val maxDurationReached = (now - commandStartTime) >= MAX_SPEECH_TIMEOUT_MS
         val silenceDetected = hasSpoken && (silenceDuration >= SILENCE_DURATION_MS)
+
+        val noSpeechTimeout = !hasSpoken && (now - commandStartTime) >= NO_SPEECH_TIMEOUT_MS
+
+        if (noSpeechTimeout) {
+          Log.i(TAG, "Nenhuma fala detectada após timeout (${NO_SPEECH_TIMEOUT_MS}ms). Voltando para wake word.")
+          wavWriter.reset()
+          inCommandMode = false
+          hasSpoken = false
+          lastPartialText = ""
+
+          currentRecognizer.close()
+          currentRecognizer = Recognizer(model, SAMPLE_RATE, WAKE_WORD_GRAMMAR)
+
+          _uiState.update { it.copy(state = VoiceState.LISTENING_WAKE_WORD, amplitude = 0f) }
+          continue
+        }
 
         if (silenceDetected || maxDurationReached) {
           Log.i(TAG, "Fim da fala detectado (silêncio=${silenceDuration}ms, maxTimeout=$maxDurationReached)")
